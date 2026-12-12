@@ -291,6 +291,36 @@ describe("megolm-keys backup", () => {
             await flushBackupRequest();
             expect(fetchMock.callHistory.calls("getKey").length).toEqual(0);
         });
+
+        it("Queries again for a key which reaches the backup after the first query", async () => {
+            // The backup does not have the key at first: the device which created it has not uploaded it yet.
+            let keyInBackup = false;
+            fetchMock.get(
+                "express:/_matrix/client/v3/room_keys/keys/:room_id/:session_id",
+                () =>
+                    keyInBackup
+                        ? testData.CURVE25519_KEY_BACKUP_DATA
+                        : { status: 404, body: { errcode: "M_NOT_FOUND", error: "No room_keys found" } },
+                { name: "getKey" },
+            );
+
+            // Send Alice a message that she won't be able to decrypt
+            syncResponder.sendOrQueueSyncResponse(SYNC_RESPONSE);
+            await syncPromise(aliceClient);
+            const event = aliceClient.getRoom(ROOM_ID)!.getLiveTimeline().getEvents()[0];
+            await awaitDecryption(event);
+            await flushBackupRequest();
+            expect(fetchMock.callHistory.calls("getKey").length).toEqual(1);
+            expect(event.isDecryptionFailure()).toBe(true);
+
+            // The other device's upload now lands, and Alice stays online for ten more minutes.
+            keyInBackup = true;
+            await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+
+            // Alice should have asked the backup again, and decrypted the message.
+            expect(fetchMock.callHistory.calls("getKey").length).toBeGreaterThan(1);
+            expect(event.getContent()).toEqual(testData.CLEAR_EVENT.content);
+        });
     });
 
     describe("recover from backup", () => {
