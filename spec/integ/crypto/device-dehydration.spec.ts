@@ -18,6 +18,7 @@ import "fake-indexeddb/auto";
 import fetchMock from "@fetch-mock/vitest";
 import { type CallLog } from "fetch-mock";
 import debug from "debug";
+import { DehydratedDeviceKey, DeviceId } from "@matrix-org/matrix-sdk-crypto-wasm";
 
 import { ClientEvent, createClient, DebugLogger, type MatrixClient, MatrixEvent } from "../../../src";
 import { CryptoEvent } from "../../../src/crypto-api/index";
@@ -239,6 +240,63 @@ describe("Device dehydration", () => {
             new Promise<symbol>((resolve) => setTimeout(() => resolve(timedOut), 2000)),
         ]);
         expect(result).not.toBe(timedOut);
+    });
+    it("should use the key in secret storage when rotating, if another client has changed it", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+
+        const matrixClient = createClient({
+            baseUrl: "http://test.server",
+            userId: "@alice:localhost",
+            deviceId: "aliceDevice",
+            cryptoCallbacks: {
+                getSecretStorageKey: async (keys: any, name: string) => {
+                    return [Object.keys(keys.keys)[0], new Uint8Array(32)];
+                },
+            },
+            logger: new DebugLogger(debug(`matrix-js-sdk:dehydration`)),
+        });
+        await initializeSecretStorage(matrixClient, "@alice:localhost", "http://test.server");
+
+        fetchMock.get("path:/_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device", {
+            status: 404,
+            body: { errcode: "M_NOT_FOUND", error: "Not found" },
+        });
+        let dehydratedDeviceBody: any;
+        let resolveDehydrationPromise: (() => void) | undefined;
+        fetchMock.put("path:/_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device", (callLog) => {
+            dehydratedDeviceBody = JSON.parse(callLog.options.body as string);
+            resolveDehydrationPromise?.();
+            return {};
+        });
+
+        // This client sets up dehydration, creating a key and caching it.
+        const crypto = matrixClient.getCrypto()!;
+        await crypto.startDehydration();
+
+        // Another of the user's clients then stores a new dehydration key in secret storage.
+        const newKey = DehydratedDeviceKey.createRandomKey();
+        await matrixClient.secretStorage.store("org.matrix.msc3814", newKey.toBase64());
+
+        // A week later, this client rotates its dehydrated device.
+        const dehydrationPromise = new Promise<void>((resolve) => {
+            resolveDehydrationPromise = resolve;
+        });
+        vi.advanceTimersByTime(7 * 24 * 60 * 60 * 1000);
+        await dehydrationPromise;
+
+        // The new dehydrated device must be readable with the key now in secret storage, which is the key a
+        // new login will fetch to rehydrate it.
+        const dehydratedDevices = (crypto as any).olmMachine.dehydratedDevices();
+        const rehydrate = dehydratedDevices.rehydrate(
+            newKey,
+            new DeviceId(dehydratedDeviceBody.device_id),
+            JSON.stringify(dehydratedDeviceBody.device_data),
+        );
+        await expect(rehydrate).resolves.toBeDefined();
+        (await rehydrate).free();
+        dehydratedDevices.free();
+
+        matrixClient.stopClient();
     });
 });
 
