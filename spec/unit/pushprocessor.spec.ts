@@ -1200,13 +1200,13 @@ describe("recipient_permission condition (MSC4506 knock push rule)", () => {
         actions: [PushRuleActionName.Notify, { set_tweak: TweakName.Sound, value: "default" }],
     };
 
-    const makeClient = (plContent: IContent): MatrixClient =>
+    const makeClient = (plContent: IContent, ourMemberLevel?: number): MatrixClient =>
         ({
             getRoom: () => ({
                 currentState: {
                     getStateEvents: (type: string, stateKey: string) =>
                         type === EventType.RoomPowerLevels && stateKey === "" ? { getContent: () => plContent } : null,
-                    getMember: () => null,
+                    getMember: () => (ourMemberLevel === undefined ? null : { powerLevel: ourMemberLevel }),
                     getJoinedMemberCount: () => 2,
                     members: {},
                 },
@@ -1264,6 +1264,11 @@ describe("recipient_permission condition (MSC4506 knock push rule)", () => {
     it("respects users_default for the recipient's level", () => {
         const actions = actionsFor({ invite: 25, users_default: 30 });
         expect(actions.notify).toBeTruthy();
+    });
+
+    it("notifies a room v12 creator, who has no entry in the power levels", () => {
+        const pushProcessor = new PushProcessor(makeClient({ invite: 50, users: {} }, Infinity));
+        expect(pushProcessor.actionsForEvent(mkKnock()).notify).toBeTruthy();
     });
 
     it("does not match an unknown permission key", () => {

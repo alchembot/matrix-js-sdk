@@ -574,12 +574,16 @@ export class PushProcessor {
         const plContent = room.currentState.getStateEvents(EventType.RoomPowerLevels, "")?.getContent() ?? {};
         const requiredLevel =
             typeof plContent[actionKey] === "number" ? plContent[actionKey] : defaultLevels[actionKey];
+        // RoomMember.powerLevel covers room v12 creators, who have no `users` entry but outrank everyone.
+        const memberLevel = room.currentState.getMember(userId)?.powerLevel;
         const ourLevel =
-            typeof plContent.users?.[userId] === "number"
-                ? plContent.users[userId]
-                : typeof plContent.users_default === "number"
-                  ? plContent.users_default
-                  : 0;
+            typeof memberLevel === "number"
+                ? memberLevel
+                : typeof plContent.users?.[userId] === "number"
+                  ? plContent.users[userId]
+                  : typeof plContent.users_default === "number"
+                    ? plContent.users_default
+                    : 0;
         return ourLevel >= requiredLevel;
     }
 
