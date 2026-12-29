@@ -237,17 +237,7 @@ export class RustBackupManager extends TypedEventEmitter<RustBackupCryptoEvents,
             );
             await this.saveBackupDecryptionKey(backupDecryptionKey, latestBackupInfo.version);
 
-            // Check if backup upload should be enabled (e.g. the encryption key matches the decryption key),
-            // and enable it if so.
-            if (this.keyBackupCheckInProgress) {
-                this.logger.debug("handleBackupSecretReceived: waiting for ongoing keybackup check to complete");
-                await this.keyBackupCheckInProgress;
-            }
-            this.logger.debug("handleBackupSecretReceived: checking if we can enable keybackup upload");
-            this.keyBackupCheckInProgress = this.doCheckKeyBackup(latestBackupInfo).finally(() => {
-                this.keyBackupCheckInProgress = null;
-            });
-            await this.keyBackupCheckInProgress;
+            await this.recheckKeyBackupAfterKeySaved(latestBackupInfo);
             return true;
         } catch (e) {
             if (e instanceof ClientStoppedError) throw e;
@@ -255,6 +245,27 @@ export class RustBackupManager extends TypedEventEmitter<RustBackupCryptoEvents,
         }
 
         return false;
+    }
+
+    /**
+     * Check if backup upload should be enabled now that we have saved a decryption key (e.g. the encryption key
+     * matches the decryption key), and enable it if so.
+     *
+     * Unlike {@link checkKeyBackupAndEnable}, this does not reuse the result of a check that is already in progress,
+     * since that may have started before the key was saved.
+     *
+     * @param backupInfo - the current server-side backup, if it was fetched recently. Otherwise, it is fetched again.
+     */
+    public async recheckKeyBackupAfterKeySaved(backupInfo?: KeyBackupInfo): Promise<void> {
+        if (this.keyBackupCheckInProgress) {
+            this.logger.debug("recheckKeyBackupAfterKeySaved: waiting for ongoing keybackup check to complete");
+            await this.keyBackupCheckInProgress;
+        }
+        this.logger.debug("recheckKeyBackupAfterKeySaved: checking if we can enable keybackup upload");
+        this.keyBackupCheckInProgress = this.doCheckKeyBackup(backupInfo).finally(() => {
+            this.keyBackupCheckInProgress = null;
+        });
+        await this.keyBackupCheckInProgress;
     }
 
     public async saveBackupDecryptionKey(

@@ -1384,6 +1384,9 @@ export class RustCrypto extends TypedEventEmitter<CryptoEvents, CryptoEventHandl
         }
 
         await this.backupManager.saveBackupDecryptionKey(backupDecryptionKey, keyBackupInfo.version);
+
+        // The backup may not have been trusted until now: it is if it matches the key we just saved.
+        await this.backupManager.recheckKeyBackupAfterKeySaved();
     }
 
     /**
