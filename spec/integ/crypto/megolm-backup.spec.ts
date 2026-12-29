@@ -556,6 +556,32 @@ describe("megolm-keys backup", () => {
         }
     });
 
+    it("Should enable key backup upload after loading the decryption key from secret storage, even if the backup is unsigned", async () => {
+        // Given a server-side backup that is not signed by anyone
+        const unsignedBackupInfo = {
+            ...testData.SIGNED_BACKUP_DATA,
+            auth_data: { ...testData.SIGNED_BACKUP_DATA.auth_data, signatures: undefined },
+        };
+        fetchMock.get("path:/_matrix/client/v3/room_keys/version", unsignedBackupInfo);
+
+        aliceClient = await initTestClient();
+        const aliceCrypto = aliceClient.getCrypto()!;
+        await aliceClient.startClient();
+
+        // ... which we do not use, because we have no reason to trust it
+        await aliceCrypto.checkKeyBackupAndEnable();
+        expect(await aliceCrypto.getActiveSessionBackupVersion()).toBeNull();
+
+        // When we load the matching decryption key from secret storage
+        // @ts-ignore - mock a private method for testing purpose
+        vi.spyOn(aliceCrypto.secretStorage, "get").mockResolvedValue(testData.BACKUP_DECRYPTION_KEY_BASE64);
+        await aliceCrypto.loadSessionBackupPrivateKeyFromSecretStorage();
+        expect(await aliceCrypto.getSessionBackupPrivateKey()).toBeTruthy();
+
+        // Then we start uploading to the backup
+        expect(await aliceCrypto.getActiveSessionBackupVersion()).toEqual(unsignedBackupInfo.version);
+    });
+
     describe("backupLoop", () => {
         it("Alice should upload known keys when backup is enabled", async function () {
             // 404 means that there is no active backup
